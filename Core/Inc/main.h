@@ -28,10 +28,19 @@ extern "C" {
 
 /* Includes ------------------------------------------------------------------*/
 #include "stm32f4xx_hal.h"
+#include "dma.h"
+#include "i2c.h"
+#include "usart.h"
+#include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "string.h"
+#include "math.h"
+#include "mpu6050.h"
+#include "walking.h"
+#include "my_math.h"
+//#include "mpu6050.h"
 /* USER CODE END Includes */
 
 /* Exported types ------------------------------------------------------------*/
@@ -59,7 +68,11 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 
 /* USER CODE BEGIN Private defines */
-
+#define a 35
+#define b 90
+#define c 90
+#define half_L_body 110
+#define BUFSIZE 7
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus

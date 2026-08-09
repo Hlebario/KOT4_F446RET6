@@ -18,16 +18,11 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
-#include "dma.h"
-#include "i2c.h"
-#include "usart.h"
-#include "gpio.h"
+
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "string.h"
-#include "math.h"
-#include "mpu6050.h"
+
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -37,12 +32,9 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define a 35
-#define b 90
-#define c 90
-#define half_L_body 110
 
-#define BUFSIZE 7
+
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -56,7 +48,6 @@
 uint8_t rx_buff[BUFSIZE] = {0,};
 uint16_t bufferUART = 1;
 uint16_t rx_buff_len;
-MPU6050_t MPU6050;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -216,28 +207,7 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 
 }
 
-float getTheta(int joint, float X, float Y, float Z)
-{
-	float L = 0;
-	float angle = 0;
 
-	L = pow(X, 2) + pow(Y, 2) + pow(Z, 2);
-	//calculates abad, hip, or knee angle
-	switch (joint)
-	{
-    case 0:  //abad
-      angle = atan(X / Z) + acos(a / (sqrt(pow(X, 2) + pow(Z, 2))));
-      break;
-    case 1:  //hip
-      angle = (M_PI / 2) - asin(-Y / sqrt(L - pow(a, 2))) - acos((pow(b, 2) - pow(a, 2) - pow(c, 2) + L) / (2 * b * sqrt(L - pow(a, 2))));
-      break;
-    case 2:  //knee
-      angle = acos((pow(a, 2) + pow(b, 2) + pow(c, 2) - L) / (2 * b * c));
-      break;
-	}
-	return (angle * (180 / M_PI));
-    //converts angle to degrees and returns the value
-}
 
 //Fun. for calculation angle legs and transmit at fun. UpdatePosition
 void moveTOPS(float X0, float Y0, float Z0,    //FL leg
@@ -274,207 +244,7 @@ void moveTOPS(float X0, float Y0, float Z0,    //FL leg
   }
 }
 
-void step()
-{
-  int normY = 0;
-  int normX = 35;
-  int normZ = 140;
-  int time = 5;
-  int offset = 30;
-  double kY = 1.2;
 
-  for(int i = 0; i <= offset; i=i+2)
-  {
-	    moveTOPS(normX, normY + i * kY, normZ + i,                //FL
-	    		 normX, normY + offset * kY - i, normZ + offset,  //FR
-				 normX, normY + offset * kY - i, normZ + offset,  //BL
-				 normX, normY + i * kY, normZ + i);               //BR
-	    HAL_Delay(time);
-  }
-  //HAL_Delay(500);
-  for(int i = 0; i <= offset; i=i+2)
-  {
-	    moveTOPS(normX, normY + offset * kY - i, normZ + offset,                                                            //FL
-	    		 normX, normY - offset * kY + i * kY, normZ  + offset - i,  //FR
-				 normX, normY - offset * kY + i * kY, normZ  + offset - i,                          //BL
-				 normX, normY + offset * kY - i, normZ + offset);                                                           //BR
-	    HAL_Delay(time);
-  }
-  //HAL_Delay(500);
-  for(int i = 0; i <= offset; i=i+2)
-    {
-  	    moveTOPS(normX, normY - offset * kY + i * kY, normZ  + offset - i,                //FL
-  	    		 normX, normY + i * kY, normZ + i,  //FR
-				 normX, normY + i * kY, normZ + i,  //BL
-				 normX, normY - offset * kY + i * kY, normZ  + offset - i);               //BR
-  	    HAL_Delay(time);
-    }
-}
-
-void stand()
-{
-	int normY = 0;
-	int normX = 35;
-	int normZ = 140;
-	int time = 10;
-	//double Z_sin = sin(MPU6050.KalmanAngleX * M_PI / 180);
-	double Z_rad = sin(MPU6050.KalmanAngleX * M_PI / 180);
-	double Z = normZ - half_L_body * sin(-MPU6050.KalmanAngleX *  M_PI / 180);
-	double Z1 = normZ - half_L_body * sin(MPU6050.KalmanAngleX *  M_PI / 180);
-	moveTOPS(normX, normY, Z,
-	         normX, normY, Z,
-	         normX, normY, Z1,
-	         normX, normY, Z1);
-	HAL_Delay(time);
-}
-
-void move_z()
-{
-	int normY = 0;
-	int normX = 50;
-	int normZ = 140;
-	int time = 50;
-	int offset = 70;
-	for(int i = 0; i <= offset; i=i+3)
-	  {
-		  moveTOPS(normX, normY, normZ - i,////   //FL
-		           normX, normY, normZ,                 //FR
-		           normX, normY, normZ,                 //BL
-		           normX, normY, normZ + i);  //BR
-		  HAL_Delay(time);
-	  }
-	  for(int i = 0; i <= offset; i=i+3)
-	  {
-		    moveTOPS(normX, normY, normZ - offset,                           //FL
-		             normX, normY, normZ,                                                             //FR
-		             normX, normY, normZ,                                                             //BL
-		             normX, normY, normZ + offset);  //BR
-		    HAL_Delay(time);
-	  }
-	  for(int i = offset; i >= 0; i=i-3)
-	  {
-		    moveTOPS(normX, normY, normZ - i,                           //FL
-		             normX, normY, normZ,                                               //FR
-		             normX, normY, normZ,                                               //BL
-		             normX, normY, normZ + i);  //BR
-		    HAL_Delay(time);
-	  }
-	  for(int i = offset; i >= 0; i=i-3)
-	    {
-	  	    moveTOPS(normX, normY, normZ,                           //FL
-	  	             normX, normY, normZ,                                                             //FR
-	  	             normX, normY, normZ,                                                             //BL
-	  	             normX, normY, normZ);  //BR
-	  	    HAL_Delay(time);
-	    }
-
-	  for(int i = 0; i <= offset; i=i+3)
-	  {
-		    moveTOPS(normX, normY, normZ,                //FL
-		             normX, normY, normZ + i,  //FR
-		             normX, normY, normZ - i,  //BL
-		             normX, normY, normZ);               //BR
-		    HAL_Delay(time);
-	  }
-	  for(int i = 0; i <= offset; i=i+3)
-	  {
-		    moveTOPS(normX, normY, normZ,                                                            //FL
-		             normX, normY, normZ + offset,  //FR
-		             normX, normY, normZ - offset,                          //BL
-		             normX, normY, normZ);                                                           //BR
-		    HAL_Delay(time);
-	  }
-	  for(int i = offset; i >= 0; i=i-3)
-	    {
-	  	    moveTOPS(normX, normY, normZ,                //FL
-	  	             normX, normY, normZ + i,  //FR
-	  	             normX, normY, normZ - i,  //BL
-	  	             normX, normY, normZ);               //BR
-	  	    HAL_Delay(time);
-	    }
-	    for(int i = offset; i >= 0; i=i-3)
-	    {
-	  	    moveTOPS(normX, normY, normZ,                                                            //FL
-	  	             normX, normY, normZ,  //FR
-	  	             normX, normY, normZ,                          //BL
-	  	             normX, normY, normZ);                                                           //BR
-	  	    HAL_Delay(time);
-	    }
-}
-
-void move_x()
-{
-	int normY = 0;
-	int normX = 50;
-	int normZ = 140;
-	int time = 50;
-	int offset = 70;
-	for(int i = 0; i <= offset; i=i+3)
-	  {
-		  moveTOPS(normX - i, normY, normZ,////   //FL
-		           normX, normY, normZ,                 //FR
-		           normX, normY, normZ,                 //BL
-		           normX + i, normY, normZ);  //BR
-		  HAL_Delay(time);
-	  }
-	  for(int i = 0; i <= offset; i=i+3)
-	  {
-		    moveTOPS(normX - offset, normY, normZ,                           //FL
-		             normX, normY, normZ,                                                             //FR
-		             normX, normY, normZ,                                                             //BL
-		             normX + offset, normY, normZ);  //BR
-		    HAL_Delay(time);
-	  }
-	  for(int i = offset; i >= 0; i=i-3)
-	  {
-		    moveTOPS(normX - i, normY, normZ,                           //FL
-		             normX, normY, normZ,                                               //FR
-		             normX, normY, normZ,                                               //BL
-		             normX + i, normY, normZ);  //BR
-		    HAL_Delay(time);
-	  }
-	  for(int i = offset; i >= 0; i=i-3)
-	    {
-	  	    moveTOPS(normX, normY, normZ,                           //FL
-	  	             normX, normY, normZ,                                                             //FR
-	  	             normX, normY, normZ,                                                             //BL
-	  	             normX, normY, normZ);  //BR
-	  	    HAL_Delay(time);
-	    }
-
-	  for(int i = 0; i <= offset; i=i+3)
-	  {
-		    moveTOPS(normX, normY, normZ,                //FL
-		             normX + i, normY, normZ,  //FR
-		             normX - i, normY, normZ,  //BL
-		             normX, normY, normZ);               //BR
-		    HAL_Delay(time);
-	  }
-	  for(int i = 0; i <= offset; i=i+3)
-	  {
-		    moveTOPS(normX, normY, normZ,                                                            //FL
-		             normX + offset, normY, normZ,  //FR
-		             normX - offset, normY, normZ,                          //BL
-		             normX, normY, normZ);                                                           //BR
-		    HAL_Delay(time);
-	  }
-	  for(int i = offset; i >= 0; i=i-3)
-	    {
-	  	    moveTOPS(normX, normY, normZ,                //FL
-	  	             normX + i, normY, normZ,  //FR
-	  	             normX - i, normY, normZ,  //BL
-	  	             normX, normY, normZ);               //BR
-	  	    HAL_Delay(time);
-	    }
-	    for(int i = offset; i >= 0; i=i-3)
-	    {
-	  	    moveTOPS(normX, normY, normZ,                                                            //FL
-	  	             normX, normY, normZ,  //FR
-	  	             normX, normY, normZ,                          //BL
-	  	             normX, normY, normZ);                                                           //BR
-	  	    HAL_Delay(time);
-	    }
-}
 
 void UpdatePosition(int j, float relPos)
 {
@@ -580,11 +350,11 @@ int aa;
   /* USER CODE BEGIN WHILE */
   while (1)
 {
-MPU6050_Read_All(&hi2c2, &MPU6050);
+	  angles_sensors_Read_All();
 //HAL_Delay(100);
 //step();
 //move_x();
-stand();
+	  stand();
 //move_z();
 //inPlace();
     /* USER CODE END WHILE */
