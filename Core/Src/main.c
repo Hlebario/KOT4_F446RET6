@@ -124,7 +124,7 @@ void PCA9685_SetServoAngle(uint8_t Channel, float Angle)
   float Value;
   // 50 Hz servo then 4095 Value --> 20 milliseconds
   // 0 degree --> 0.5 ms(102.4 Value) and 180 degree --> 2.5 ms(511.9 Value)
-  Value = (Angle * (511.9 - 102.4) / 180.0) + 102.4;
+  Value = (Angle * (511.9f - 102.4f) / 180.0f) + 102.4f;
   PCA9685_SetPWM(Channel, 0, (uint16_t)Value);
 }
 /*I2C1------------------------------------------------------------------------*/
@@ -239,7 +239,7 @@ void moveTOPS(float X0, float Y0, float Z0,    //FL leg
     		UpdatePosition(i * 3 + j, 180 - relPos);
     	}*/
     	UpdatePosition(i * 3 + j, relPos);
-    	HAL_UART_Receive_DMA(&huart1, rx_buff, 1);
+    	//HAL_UART_Receive_DMA(&huart1, rx_buff, 1);
     }
   }
 }
@@ -352,7 +352,7 @@ int aa;
 {
 	  angles_sensors_Read_All();
 //HAL_Delay(100);
-//step();
+	  //step();
 //move_x();
 	  stand();
 //move_z();

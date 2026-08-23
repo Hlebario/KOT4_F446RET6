@@ -7,10 +7,13 @@
 #include "mpu6050.h"
 #include "walking.h"
 
+#define half_L_body 110
 
 MPU6050_t myMPU6050;
-
-
+extern void moveTOPS(float X0, float Y0, float Z0,    //FL leg
+              	  float X1, float Y1, float Z1,    //FR leg
+				  float X2, float Y2, float Z2,    //BL leg
+				  float X3, float Y3, float Z3);	   //BR leg
 
 void step()
 {
@@ -19,7 +22,7 @@ void step()
   int normZ = 140;
   int time = 5;
   int offset = 30;
-  double kY = 1.2;
+  float kY = 1.2;
 
   for(int i = 0; i <= offset; i=i+2)
   {
@@ -56,9 +59,9 @@ void stand()
 	int normZ = 140;
 	int time = 10;
 	//double Z_sin = sin(myMPU6050.KalmanAngleX * M_PI / 180);
-	double Z_rad = sin(myMPU6050.KalmanAngleX * M_PI / 180);
-	double Z = normZ - half_L_body * sin(-myMPU6050.KalmanAngleX *  M_PI / 180);
-	double Z1 = normZ - half_L_body * sin(myMPU6050.KalmanAngleX *  M_PI / 180);
+	float Z_rad = sin(myMPU6050.KalmanAngleX * M_PI / 180);
+	float Z = normZ - half_L_body * sin(-myMPU6050.KalmanAngleX *  M_PI / 180);
+	float Z1 = normZ - half_L_body * sin(myMPU6050.KalmanAngleX *  M_PI / 180);
 	moveTOPS(normX, normY, Z,
 	         normX, normY, Z,
 	         normX, normY, Z1,

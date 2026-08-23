@@ -10,7 +10,10 @@
 
 #include "main.h"
 
-
+#define a 35.0f
+#define b 90.0f
+#define c 90.0f
+#define half_L_body 110.0f
 
 float getTheta(int joint, float X, float Y, float Z);
 

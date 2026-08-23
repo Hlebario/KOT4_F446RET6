@@ -40,7 +40,6 @@ extern "C" {
 #include "mpu6050.h"
 #include "walking.h"
 #include "my_math.h"
-//#include "mpu6050.h"
 /* USER CODE END Includes */
 
 /* Exported types ------------------------------------------------------------*/
