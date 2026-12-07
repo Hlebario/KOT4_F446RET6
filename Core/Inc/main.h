@@ -28,10 +28,6 @@ extern "C" {
 
 /* Includes ------------------------------------------------------------------*/
 #include "stm32f4xx_hal.h"
-#include "dma.h"
-#include "i2c.h"
-#include "usart.h"
-#include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -67,10 +63,10 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 
 /* USER CODE BEGIN Private defines */
-#define a 35
-#define b 90
-#define c 90
-#define half_L_body 110
+//#define a 35
+//#define b 90
+//#define c 90
+//#define half_L_body 110
 #define BUFSIZE 7
 /* USER CODE END Private defines */
 

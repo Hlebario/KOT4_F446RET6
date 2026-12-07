@@ -16,13 +16,13 @@ float getTheta(int joint, float X, float Y, float Z)
 	switch (joint)
 	{
     case 0:  //abad
-      angle = atanf(X / Z) + acosf(a / (sqrtf(X * X + Z * Z)));
+      angle = atanf(X / Z) + acosf(a_paw / (sqrtf(X * X + Z * Z)));
       break;
     case 1:  //hip
-      angle = (M_PI / 2) - asinf(-Y / sqrtf(L - a * a)) - acosf((b * b - a * a - c * c + L) / (2 * b * sqrtf(L - a * a)));
+      angle = (M_PI / 2) - asinf(-Y / sqrtf(L - a_paw * a_paw)) - acosf((b_paw * b_paw - a_paw * a_paw - c_paw * c_paw + L) / (2 * b_paw * sqrtf(L - a_paw * a_paw)));
       break;
     case 2:  //knee
-      angle = acosf((a * a + b * b + c * c - L) / (2 * b * c));
+      angle = acosf((a_paw * a_paw + b_paw * b_paw + c_paw * c_paw - L) / (2 * b_paw * c_paw));
       break;
 	}
 	return (angle * (180.0f / M_PI));

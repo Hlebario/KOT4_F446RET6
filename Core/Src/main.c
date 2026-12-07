@@ -18,11 +18,18 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
-
+#include "dma.h"
+#include "fatfs.h"
+#include "i2c.h"
+#include "sdio.h"
+#include "usart.h"
+#include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "BLE_ESP32-S3.h"
+#include "ServoCalibration.h"
+#include "walking.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -48,6 +55,7 @@
 uint8_t rx_buff[BUFSIZE] = {0,};
 uint16_t bufferUART = 1;
 uint16_t rx_buff_len;
+uint8_t rxByte;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -59,12 +67,150 @@ void moveTOPS(float, float, float,
               float, float, float,
               float, float, float,
               float, float, float);
-void inPlace();
-void stand();
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+typedef enum {
+    ROBOT_WALKING = 0,
+    ROBOT_CALIBRATION_WAIT,
+    ROBOT_CALIBRATION_ACTIVE
+} RobotMode;
+static uint8_t calibrationExitPending = 0;
+
+#define CAL_QUEUE_SIZE 16
+#define CAL_QUEUE_MASK (CAL_QUEUE_SIZE - 1)
+
+typedef struct {
+    uint8_t command;
+    uint8_t servo;
+    int8_t delta;
+} CalibrationQueueItem;
+
+static CalibrationQueueItem calQueue[CAL_QUEUE_SIZE];
+static volatile uint8_t calQueueHead = 0;
+static volatile uint8_t calQueueTail = 0;
+
+static RobotMode robotMode = ROBOT_WALKING;
+static uint8_t calibrationSelectedServo = 0;
+
+volatile uint32_t calibrationQueueOverflow = 0;
+volatile uint8_t calibrationSaveStatus = 0;
+
+void Calibration_PostCommand(uint8_t command, uint8_t servo, int8_t delta)
+{
+    uint8_t head = calQueueHead;
+    uint8_t next = (head + 1U) & CAL_QUEUE_MASK;
+
+    if (next == calQueueTail) {
+        calibrationQueueOverflow++;
+        return;
+    }
+
+    calQueue[head].command = command;
+    calQueue[head].servo = servo;
+    calQueue[head].delta = delta;
+
+    __DMB();
+    calQueueHead = next;
+}
+
+static uint8_t Calibration_GetCommand(CalibrationQueueItem *item)
+{
+    uint8_t tail = calQueueTail;
+
+    if (tail == calQueueHead) return 0;
+
+    __DMB();
+    *item = calQueue[tail];
+    __DMB();
+
+    calQueueTail = (tail + 1U) & CAL_QUEUE_MASK;
+    return 1;
+}
+
+static uint8_t Calibration_AdjustServo(uint8_t servo, int8_t delta)
+{
+    static const float minRel[3] = {40.0f, 0.0f, 60.0f};
+    static const float maxRel[3] = {180.0f, 180.0f, 160.0f};
+
+    if (servo >= 12 || (delta != 1 && delta != -1)) return 0;
+
+    float baseAngle = getTheta(servo % 3, 35.0f, 10.0f, 140.0f);
+    if (servoReverse[servo])
+        baseAngle = 180.0f - baseAngle;
+
+    if (baseAngle <= minRel[servo % 3] ||
+        baseAngle >= maxRel[servo % 3]) return 0;
+
+    float newOffset = servoOffset[servo] + (float)delta;
+    float finalAngle = baseAngle + newOffset;
+
+    if (finalAngle < 0.0f || finalAngle > 180.0f) return 0;
+
+    servoOffset[servo] = newOffset;
+    Walking_RefreshCalibrationPose();
+    return 1;
+}
+
+static void Calibration_ProcessCommand(void)
+{
+    CalibrationQueueItem item;
+
+    while (Calibration_GetCommand(&item)) {
+        switch (item.command) {
+            case CAL_CMD_ENTER:
+            	calibrationExitPending = 0;
+                if (robotMode == ROBOT_WALKING) {
+                    Walking_RequestCalibration();
+                    robotMode = ROBOT_CALIBRATION_WAIT;
+                    calibrationSaveStatus = 0;
+                }
+                break;
+
+            case CAL_CMD_SELECT:
+                if (robotMode == ROBOT_CALIBRATION_ACTIVE && item.servo < 12)
+                    calibrationSelectedServo = item.servo;
+                break;
+
+            case CAL_CMD_ADJUST:
+                if (robotMode == ROBOT_CALIBRATION_ACTIVE &&
+                    item.servo == calibrationSelectedServo) {
+                    Calibration_AdjustServo(calibrationSelectedServo, item.delta);
+                }
+                break;
+
+            case CAL_CMD_SAVE:
+                if (robotMode == ROBOT_CALIBRATION_ACTIVE) {
+                    FRESULT result = ServoCalibration_Save();
+                    calibrationSaveStatus = (result == FR_OK) ? 1 : 2;
+                }
+                break;
+
+            case CAL_CMD_EXIT:
+            	if (robotMode == ROBOT_CALIBRATION_WAIT) {
+            	        calibrationExitPending = 1;
+            	    } else if (robotMode == ROBOT_CALIBRATION_ACTIVE) {
+            	        Walking_ExitCalibration();
+            	        robotMode = ROBOT_WALKING;
+            	        calibrationSelectedServo = 0;
+            	    }
+            	    break;
+            case CAL_CMD_REVERSE:
+                if (robotMode == ROBOT_CALIBRATION_ACTIVE && item.servo < 12)
+                {
+                    servoReverse[item.servo] ^= 1U;
+                    Walking_RefreshCalibrationPose();
+                }
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+
 /*I2C1------------------------------------------------------------------------*/
 #define PCA9685_ADDRESS 0x80
 // Datasheet link --> https://cdn-shop.adafruit.com/datasheets/PCA9685.pdf
@@ -124,10 +270,12 @@ void PCA9685_SetServoAngle(uint8_t Channel, float Angle)
   float Value;
   // 50 Hz servo then 4095 Value --> 20 milliseconds
   // 0 degree --> 0.5 ms(102.4 Value) and 180 degree --> 2.5 ms(511.9 Value)
-  Value = (Angle * (511.9f - 102.4f) / 180.0f) + 102.4f;
+  //Value = (Angle * (511.9f - 102.4f) / 180.0f) + 102.4f;
+  Value = (Angle * 2.275f) + 102.4f;
   PCA9685_SetPWM(Channel, 0, (uint16_t)Value);
 }
 /*I2C1------------------------------------------------------------------------*/
+
 
 /////////////////////////////////// не полный буфер ///////////////////////////////////////
 void HAL_UART_IDLE_Callback(UART_HandleTypeDef *huart)
@@ -156,6 +304,13 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 		  __HAL_UART_CLEAR_IDLEFLAG(&huart1);
 		  __HAL_UART_ENABLE_IT(&huart1, UART_IT_IDLE);
 		  //ReciveToServo((uint8_t*)rx_buff);////////////////////////////////////////////////////////
+	  }
+	  if (huart->Instance == USART2)
+	  {
+	      uart2LastByte = rxByte;
+	      uart2RxCount++;
+	      RobotControl_ProcessByte(rxByte);
+	      HAL_UART_Receive_IT(&huart2, &rxByte, 1);
 	  }
 }
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -207,94 +362,53 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 
 }
 
-
-
-//Fun. for calculation angle legs and transmit at fun. UpdatePosition
 void moveTOPS(float X0, float Y0, float Z0,    //FL leg
               float X1, float Y1, float Z1,    //FR leg
               float X2, float Y2, float Z2,    //BL leg
               float X3, float Y3, float Z3)	   //BR leg
 {
-  float relPos = 0;                                //odrive relative position
-  //X, Y, Z positions of each foot
+  float relPos = 0.0f;
   float pos[4][3] = { { X0, Y0, Z0 },    //FL leg
                       { X1, Y1, Z1 },    //FR leg
                       { X2, Y2, Z2 },    //BL leg
                       { X3, Y3, Z3 } };  //BR leg
   //move each actuator
-  for (int i = 0; i < 4; i++)
+  for (int leg = 0; leg < 4; leg++)
   {                                                  //cycle through each leg (FL, FR, BL, BR)
-    for (int j = 0; j < 3; j++)
+    for (int joint = 0; joint < 3; joint++)
     {
-    	relPos = getTheta(j, pos[i][0], pos[i][1], pos[i][2]);// - offset[i][j];  //calculate relative joint position and make positive
-    	//relPos = fabs(relPos / 360.0 * GR) * dir[i][j];                            //converts relative joint position from degrees to counts using gear ratio
-    	//odriveCAN.SetPosition(i * 3 + j, relPos);                                  //moves the actuator to its joint position (axisID, relative position)
-    	//UpdatePosition(theta_abad* 180 / PI, theta_hip* 180 / PI, theta_knee* 180 / PI);
-    	/*if (i > 1)
-    	{
-    		UpdatePosition(i * 3 + j, relPos);
-    	}
-    	else
-    	{
-    		UpdatePosition(i * 3 + j, 180 - relPos);
-    	}*/
-    	UpdatePosition(i * 3 + j, relPos);
+    	relPos = getTheta(joint, pos[leg][0], pos[leg][1], pos[leg][2]);
+    	UpdatePosition(leg * 3 + joint, relPos);
     	//HAL_UART_Receive_DMA(&huart1, rx_buff, 1);
     }
   }
 }
 
 
-
 void UpdatePosition(int j, float relPos)
 {
-//abad плечо
-//hip бедро
-//knee колено
-	switch(j)
-	{
-	//Передняя левая
-	case 0:
-	PCA9685_SetServoAngle(0,  relPos + 7);//плечо5
-		break;
-	case 1:
-	PCA9685_SetServoAngle(1, 185 - relPos);//бедро
-		break;
-	case 2:
-	PCA9685_SetServoAngle(2, relPos);//колено
-		break;
-	//Предняя правая
-	case 3:
-	PCA9685_SetServoAngle(3, relPos + 4);//-2
-		break;
-	case 4:
-	PCA9685_SetServoAngle(4, relPos);
-		break;
-	case 5:
-	PCA9685_SetServoAngle(5, relPos - 15);
-		break;
-	//Звдняя левая
-	case 6:
-	PCA9685_SetServoAngle(6, relPos );//-5
-		break;
-	case 7:
-	PCA9685_SetServoAngle(7, 90-relPos + 6);
-		break;
-	case 8:
-	PCA9685_SetServoAngle(8, relPos );
-		break;
-	//Задняя правая
-	case 9:
-	PCA9685_SetServoAngle(9, relPos + 15);
-		break;
-	case 10:
-	PCA9685_SetServoAngle(10, relPos + 6);
-		break;
-	case 11:
-	PCA9685_SetServoAngle(11, relPos + 5);
-		break;
-	}
+    static const float minRel[3] = {40.0f, 0.0f, 60.0f};
+    static const float maxRel[3] = {180.0f, 180.0f, 160.0f};
+
+    if (j < 0 || j >= 12)
+        return;
+
+    uint8_t joint = (uint8_t)(j % 3);
+
+    if (relPos <= minRel[joint] || relPos >= maxRel[joint])
+        return;
+
+    float angle = servoReverse[j] ? (180.0f - relPos) : relPos;
+
+    angle += servoOffset[j];
+
+    if (angle < 0.0f || angle > 180.0f)
+        return;
+
+    PCA9685_SetServoAngle((uint8_t)j, angle);
 }
+
+
 /* USER CODE END 0 */
 
 /**
@@ -330,12 +444,18 @@ int main(void)
   MX_USART1_UART_Init();
   MX_I2C1_Init();
   MX_I2C2_Init();
-  //MPU6050_Init(&hi2c2);
+  MX_USART2_UART_Init();
+  MX_SDIO_SD_Init();
+  MX_FATFS_Init();
   /* USER CODE BEGIN 2 */
-int aa;
-  if(MPU6050_Init(&hi2c2) == 1)
-  {aa = 1;}
-  else {aa = 0;}
+
+  RobotControl_Init();
+  MPU6050_Init(&hi2c2);
+  FRESULT sdResult = ServoCalibration_Init();
+  if (sdResult != FR_OK)
+  	  {
+      	  Error_Handler();
+  	  }
 
   /*I2C1------------------------------------------------------------------------*/
   PCA9685_Init(50); // 50Hz for servo
@@ -348,15 +468,30 @@ int aa;
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
+
   while (1)
 {
-	  angles_sensors_Read_All();
-//HAL_Delay(100);
-	  //step();
-//move_x();
-	  stand();
-//move_z();
-//inPlace();
+	  Calibration_ProcessCommand();
+
+	      if (robotMode != ROBOT_CALIBRATION_ACTIVE)
+	          step();
+
+	      if (robotMode == ROBOT_CALIBRATION_WAIT && Walking_IsCalibrationReady())
+	      {
+	          if (calibrationExitPending)
+	          {
+	              Walking_ExitCalibration();
+	              robotMode = ROBOT_WALKING;
+	              calibrationExitPending = 0;
+	              calibrationSelectedServo = 0;
+	          }
+	          else
+	          {
+	              robotMode = ROBOT_CALIBRATION_ACTIVE;
+	              calibrationSelectedServo = 0;
+	          }
+	      }
+	//angles_sensors_Read_All();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -386,10 +521,10 @@ void SystemClock_Config(void)
   RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
-  RCC_OscInitStruct.PLL.PLLM = 16;
-  RCC_OscInitStruct.PLL.PLLN = 192;
+  RCC_OscInitStruct.PLL.PLLM = 8;
+  RCC_OscInitStruct.PLL.PLLN = 50;
   RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
-  RCC_OscInitStruct.PLL.PLLQ = 2;
+  RCC_OscInitStruct.PLL.PLLQ = 3;
   RCC_OscInitStruct.PLL.PLLR = 2;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
@@ -402,10 +537,10 @@ void SystemClock_Config(void)
                               |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
   RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
   RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
-  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV4;
-  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV2;
+  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;
+  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
 
-  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_3) != HAL_OK)
+  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_1) != HAL_OK)
   {
     Error_Handler();
   }
